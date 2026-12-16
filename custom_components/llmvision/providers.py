@@ -1097,7 +1097,12 @@ class Anthropic(Provider):
 
         if budget == 0:
             if adaptive_thinking:
-                payload["thinking"] = {"type": "disabled"}
+                # Sonnet 5.x rejects {"type": "disabled"} and expects "between_tools"
+                payload["thinking"] = (
+                    {"type": "between_tools"}
+                    if ("sonnet" in model and major >= 5)
+                    else {"type": "disabled"}
+                )
                 for parameter in ("temperature", "top_p", "top_k"):
                     payload.pop(parameter, None)
             elif manual_thinking:
@@ -1266,8 +1271,8 @@ class Anthropic(Provider):
             "model": self.model,
             "messages": [{"role": "user", "content": "Hi"}],
             "max_tokens": 1,
-            "temperature": 0.5,
         }
+        # no temperature: Claude 5 models reject it, which failed validation of valid keys
         await self._post(
             url=f"https://api.anthropic.com/v1/messages", headers=header, data=payload
         )
