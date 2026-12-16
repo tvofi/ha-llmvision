@@ -1,0 +1,50 @@
+name: Port upstream release
+
+# Weekly: if LLM Vision has a newer release than the one our fixes sit on,
+# replay our fix commits on top of it and open a pull request (or an issue on conflict).
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  port:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: tvofi
+          fetch-depth: 0
+      - name: Replay fixes on the latest upstream release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/valentinfrlch/ha-llmvision.git
+          git fetch --quiet upstream --tags
+          latest=$(gh api repos/valentinfrlch/ha-llmvision/releases/latest -q .tag_name)
+          base=$(cat .tvofi-base)
+          echo "upstream latest: $latest, our base: $base"
+          if [ "$latest" = "$base" ]; then echo "up to date"; exit 0; fi
+          branch="port-$latest"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then echo "already proposed"; exit 0; fi
+          git checkout -b "$branch"
+          if git rebase --onto "$latest" "$base"; then
+            echo "$latest" > .tvofi-base
+            git commit -am "Base fixes on upstream $latest"
+            git push origin "$branch"
+            body="Upstream released $latest. Our fixes were replayed on top of it without conflicts. Check that the fixes are still needed, merge into tvofi, then publish a release named $latest-tvofi.1 so HACS offers it."
+            gh pr create --base tvofi --head "$branch" --title "Port upstream $latest" --body "$body" \
+              || gh issue create --title "Port upstream $latest" --body "$body Branch: $branch"
+          else
+            git rebase --abort
+            gh issue create --title "Upstream $latest: fixes need a manual port" \
+              --body "Replaying our fixes on $latest hit conflicts. Port them by hand (see PATCHES.md)."
+          fi
